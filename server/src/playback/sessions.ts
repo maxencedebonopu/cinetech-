@@ -122,14 +122,16 @@ async function remuxSegmentTime(file: string, videoIndex: number): Promise<numbe
   let gop = 0;
   if (ffprobePath) {
     try {
-      // Paquets seulement (pas de décodage) : les drapeaux K des 3 premières minutes
-      const out = await run(ffprobePath, ['-v', 'error', '-select_streams', String(videoIndex), '-read_intervals', '%+180',
-        '-show_entries', 'packet=pts_time,flags', '-of', 'csv=p=0', file], { timeoutMs: 20_000 });
+      // Paquets seulement (pas de décodage), sur TOUT le fichier : les 3 premières minutes ne suffisent pas
+      // (Midsommar : écart max 10 s au début, 20 s plus loin, d'où un segment d'une image à 530 s et un saut à 2 h).
+      // ~10 s pour un film de 3 h, une seule fois par fichier (cache).
+      const out = await run(ffprobePath, ['-v', 'error', '-select_streams', String(videoIndex),
+        '-show_entries', 'packet=pts_time,flags', '-of', 'csv=p=0', file], { timeoutMs: 90_000 });
       const keys = out.toString().split(/\r?\n/).filter((l) => /,K/.test(l)).map((l) => parseFloat(l)).filter(Number.isFinite).sort((a, b) => a - b);
       for (let i = 1; i < keys.length; i++) gop = Math.max(gop, keys[i] - keys[i - 1]);
     } catch { /* valeur par défaut */ }
   }
-  const t = Math.min(16, Math.max(SEGMENT, Math.ceil((gop || 10) + 1.5)));
+  const t = Math.min(30, Math.max(SEGMENT, Math.ceil((gop || 10) + 1.5)));
   gopCache.set(file, t);
   return t;
 }

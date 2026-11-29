@@ -75,7 +75,8 @@ if (!args.includes('--bilan')) {
         if (!names.length) continue; // pas un zip de sous-titres : on n'y touche pas
         const todo = names.filter((n) => !fs.existsSync(path.join(target, path.basename(n))));
         if (todo.length) {
-          execFileSync(TAR, ['-xf', copy, '-C', tmp, ...todo]);
+          // tout le zip (petit) : tar lit [ ] comme des jokers, ce qui casse les noms « Mother [Madeo] »
+          execFileSync(TAR, ['-xf', copy, '-C', tmp]);
           fs.mkdirSync(target, { recursive: true });
           for (const n of todo) { fs.copyFileSync(path.join(tmp, n), path.join(target, path.basename(n))); extracted++; say(`Sous-titre extrait : ${path.basename(n)}  (de ${path.basename(zip)})`); }
         }
