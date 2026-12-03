@@ -115,10 +115,42 @@ async function keyframeBefore(file: string, t: number): Promise<number> {
  *  CHAQUE image-clé, et deux images-clés collées (Memento, 973,139 s puis 973,181 s) donnent un segment
  *  d'une seule image, à l'horodatage faux : hls.js calait puis sautait à 268 466 s.
  *  Avec hls_time au-dessus de l'écart maximal entre images-clés, ces paires sont fusionnées. */
-const gopCache = new Map<string, number>();
-async function remuxSegmentTime(file: string, videoIndex: number): Promise<number> {
-  const hit = gopCache.get(file);
-  if (hit) return hit;
+// Mesure gardée sur disque (data\cache\gop.json) : sans ça, chaque premier lancement après un redémarrage
+// du serveur attendait 6 à 35 s la lecture du fichier entier (« Chargement de la bobine »).
+const GOP_FILE = path.join(paths.cache, 'gop.json');
+const gopCache = new Map<string, number>(Object.entries((() => { try { return JSON.parse(fs.readFileSync(GOP_FILE, 'utf8')); } catch { return {}; } })()));
+const gopKey = (file: string) => { try { const st = fs.statSync(file); return `${file}|${st.size}|${Math.round(st.mtimeMs)}`; } catch { return file; } };
+const gopPending = new Map<string, Promise<number>>();
+function remuxSegmentTime(file: string, videoIndex: number): Promise<number> {
+  const key = gopKey(file);
+  const hit = gopCache.get(key);
+  if (hit) return Promise.resolve(hit);
+  let p = gopPending.get(key);
+  if (!p) {
+    p = measureGop(file, videoIndex).then((t) => {
+      gopCache.set(key, t);
+      try { fs.writeFileSync(GOP_FILE, JSON.stringify(Object.fromEntries(gopCache))); } catch { /* prochaine fois */ }
+      return t;
+    }).finally(() => gopPending.delete(key));
+    gopPending.set(key, p);
+  }
+  return p;
+}
+
+/** Au démarrage, en arrière-plan et un fichier à la fois : mesure les films pas encore en cache,
+ *  pour qu'aucun lancement n'attende. */
+export async function warmSegmentTimes(movies: { file_path: string; media: MediaInfo | null }[], log: (m: string) => void) {
+  let n = 0;
+  for (const m of movies) {
+    const v = m.media?.video;
+    if (!v || /\.(mp4|m4v|mov)$/i.test(m.file_path) || gopCache.has(gopKey(m.file_path)) || !fs.existsSync(m.file_path)) continue;
+    await remuxSegmentTime(m.file_path, v.index);
+    n++;
+  }
+  if (n) log(`  Images-clés mesurées : ${n} film(s)`);
+}
+
+async function measureGop(file: string, videoIndex: number): Promise<number> {
   let gop = 0;
   if (ffprobePath) {
     try {
@@ -131,9 +163,7 @@ async function remuxSegmentTime(file: string, videoIndex: number): Promise<numbe
       for (let i = 1; i < keys.length; i++) gop = Math.max(gop, keys[i] - keys[i - 1]);
     } catch { /* valeur par défaut */ }
   }
-  const t = Math.min(30, Math.max(SEGMENT, Math.ceil((gop || 10) + 1.5)));
-  gopCache.set(file, t);
-  return t;
+  return Math.min(30, Math.max(SEGMENT, Math.ceil((gop || 10) + 1.5)));
 }
 
 /** Cadre des sous-titres image. ffprobe ne le connaît souvent pas pour les PGS : on déduit alors le cadre Blu-ray standard. */

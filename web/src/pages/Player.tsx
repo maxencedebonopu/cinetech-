@@ -150,6 +150,8 @@ export function Player() {
   const [error, setError] = useState<string | null>(null);
   const [intro, setIntro] = useState<'closing' | 'leader' | 'waiting' | 'done'>('closing');
   const [ready, setReady] = useState(false);
+  const readyRef = useRef(false);
+  readyRef.current = ready;
   const [t, setT] = useState(0);
   const [paused, setPaused] = useState(true);
   const [buffering, setBuffering] = useState(false);
@@ -167,6 +169,8 @@ export function Player() {
   const [offset, setOffset] = useState(0);
   const [audioIndex, setAudioIndex] = useState<number | null>(null);
   const [quality, setQuality] = useState<Quality>('original');
+  const qualityRef = useRef<Quality>('original');
+  qualityRef.current = quality;
   const [trick, setTrick] = useState<TrickplayInfo | null>(null);
   const [flash, setFlash] = useState<{ key: number; icon: ReactNode; label?: string } | null>(null);
   const [ended, setEnded] = useState(false);
@@ -227,12 +231,31 @@ export function Player() {
     v.volume = volume;
     // L'indicateur n'apparaît qu'après 700 ms d'attente : pas de clignotement sur les petits sauts
     let wait: number | null = null;
-    const settle = () => { if (wait) clearTimeout(wait); wait = null; setBuffering(false); };
+    // Connexion trop lente pour le débit du film (accès à distance) : après 2 vraies coupures en 3 min,
+    // la qualité baisse d'un cran (Original → 8 Mb/s → 4 Mb/s). Les attentes après un saut ne comptent pas.
+    let stallFrom = 0, lastSeek = 0, stalls: number[] = [];
+    const settle = () => {
+      if (wait) clearTimeout(wait); wait = null; setBuffering(false);
+      const now = Date.now();
+      if (stallFrom && now - stallFrom > 1500 && stallFrom - lastSeek > 4000 && readyRef.current) {
+        stalls = [...stalls.filter((x) => now - x < 180_000), now];
+        const next = qualityRef.current === 'original' ? '8M' : qualityRef.current === '8M' ? '4M' : null;
+        if (stalls.length >= 2 && next) {
+          stalls = [];
+          qualityRef.current = next; setQuality(next);
+          setFlash({ key: now, icon: <SlidersHorizontal />, label: `Connexion lente : ${next.replace('M', ' Mb/s')}` });
+          void proj.current?.restart({ quality: next });
+        }
+      }
+      stallFrom = 0;
+    };
     const on: Record<string, () => void> = {
       timeupdate: () => setT(proj.current?.now() ?? 0),
       play: () => setPaused(false),
       pause: () => setPaused(true),
-      waiting: () => { if (!wait) wait = window.setTimeout(() => setBuffering(true), 700); },
+      waiting: () => { if (!stallFrom) stallFrom = Date.now(); if (!wait) wait = window.setTimeout(() => setBuffering(true), 700); },
+      seeking: () => { lastSeek = Date.now(); },
+      loadstart: () => { lastSeek = Date.now(); }, // nouveau flux (saut lointain, changement de piste)
       playing: () => { settle(); setReady(true); },
       canplay: () => { settle(); setReady(true); },
       seeked: settle,

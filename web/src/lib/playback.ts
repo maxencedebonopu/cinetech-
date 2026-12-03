@@ -100,7 +100,7 @@ export class Projection {
           // d'une seule image (0,04 s). Avec la tolérance par défaut (0,25 s), hls.js le saute, laisse un trou
           // et la lecture cale. Tolérance quasi nulle : aucun segment n'est sauté.
           maxFragLookUpTolerance: 0.01,
-          manifestLoadingTimeOut: 30000, fragLoadingTimeOut: 40000, levelLoadingTimeOut: 30000,
+          manifestLoadingTimeOut: 30000, fragLoadingTimeOut: 90000, levelLoadingTimeOut: 30000,
         });
         hls.on(Hls.Events.FRAG_BUFFERED, () => { this.recoveries = 0; });
         hls.on(Hls.Events.ERROR, (_e, d) => {

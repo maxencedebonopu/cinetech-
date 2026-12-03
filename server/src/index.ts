@@ -8,7 +8,7 @@ import { apiRoutes } from './api/routes.ts';
 import { authRoutes } from './auth.ts';
 import { playbackRoutes } from './api/playback.ts';
 import { scan, watch, stopWatching } from './library/library.ts';
-import { wipeTranscodeDir, stopAll } from './playback/sessions.ts';
+import { wipeTranscodeDir, stopAll, warmSegmentTimes } from './playback/sessions.ts';
 import { generateMissingTrickplay } from './playback/trickplay.ts';
 import { generateMissingStills } from './library/stills.ts';
 import { ffmpegPath, detectHwEncoders, detectOpenclTonemap, killOrphanFfmpeg } from './tools/ffmpeg.ts';
@@ -73,7 +73,9 @@ void detectHwEncoders().then((hw) => console.log(`  Encodage matériel : ${hw.jo
 void detectOpenclTonemap().then((ok) => console.log(`  Conversion HDR → SDR : ${ok ? 'GPU (OpenCL)' : 'CPU'}`));
 watch();
 const log = (m: string) => console.log('  ' + m);
-void scan().then(() => generateMissingStills(log)).then(() => generateMissingTrickplay(log));
+void scan()
+  .then(() => warmSegmentTimes(db.prepare('select file_path, media from movies where missing = 0').all().map((r: any) => ({ file_path: r.file_path, media: r.media ? JSON.parse(r.media) : null })), log))
+  .then(() => generateMissingStills(log)).then(() => generateMissingTrickplay(log));
 
 let stopping = false;
 async function shutdown() {
